@@ -328,14 +328,45 @@ fn read_state(address: &str) -> State {
     }
 }
 
-/// On USB the status is all there is: the model from it, "USB" as its name.
+/// The models of the Zebras on USB, asked once each: address and model.
+static ZEBRA_MODELS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// The model of the Zebra on USB at `address` (`Zebra GK420t`), asked the first time;
+/// `Zebra` when it doesn't say.
+#[must_use]
+pub fn zebra_model(address: &str) -> String {
+    let known = ZEBRA_MODELS.lock().ok().and_then(|models| {
+        models
+            .iter()
+            .find(|(known, _)| known == address)
+            .map(|(_, model)| model.clone())
+    });
+    if let Some(model) = known {
+        return model;
+    }
+    match usb::zebra_model(address) {
+        Ok(model) => {
+            if let Ok(mut models) = ZEBRA_MODELS.lock() {
+                models.push((address.to_owned(), model.clone()));
+            }
+            model
+        }
+        Err(_) => "Zebra".to_owned(),
+    }
+}
+
+/// On USB the status is all there is: the model from it (a Zebra's asked once), "USB" as its
+/// name.
 fn read_usb_state(address: &str) -> State {
     if !usb::is_present(address) {
         return State::Offline("not plugged in".to_owned());
     }
     match Printer::new(address).status() {
         Ok(status) => State::Online {
-            model: Some(status.model()),
+            model: Some(match &status {
+                PrinterStatus::Zebra(_) => zebra_model(address),
+                PrinterStatus::Brother(_) => status.model(),
+            }),
             name: Some("USB".to_owned()),
             status,
         },

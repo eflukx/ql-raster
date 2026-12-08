@@ -295,6 +295,27 @@ impl Connection {
         })
     }
 
+    /// A Zebra's model (`Zebra GK420t`): `~HI`, its answer read to the ETX.
+    pub fn zebra_model(&mut self) -> io::Result<String> {
+        self.write(zebra::HOST_IDENTIFICATION)?;
+        let deadline = Instant::now() + STATUS_WAIT;
+        let mut answer = Vec::new();
+        let mut buf = [0_u8; 64];
+        while !answer.contains(&0x03) {
+            let read = self.read(&mut buf)?;
+            if read == 0 && Instant::now() > deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "no identification"));
+            }
+            answer.extend_from_slice(&buf[..read]);
+        }
+        zebra::status::model_from_identification(&answer).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the printer sent an invalid identification",
+            )
+        })
+    }
+
     /// Sends a ZPL job to a Zebra and asks its status until it has printed everything (twice
     /// idle in a row: right after the job it may not have taken it in yet); that last status.
     /// When it reports a problem (out of labels, head open, paused) or `wait` is over, cancels

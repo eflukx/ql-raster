@@ -27,6 +27,10 @@ pub use status::HostStatus;
 /// Host status request: the answer is three strings ([`HostStatus`]).
 pub const HOST_STATUS: &[u8] = b"~HS";
 
+/// Host identification: `GK420t,V61.17.17Z,8,8176KB` (model, firmware, dots per mm, memory)
+/// between STX and ETX ([`status::model_from_identification`]).
+pub const HOST_IDENTIFICATION: &[u8] = b"~HI";
+
 /// Cancels every format the printer holds, the one printing too.
 pub const CANCEL_ALL: &[u8] = b"~JA";
 

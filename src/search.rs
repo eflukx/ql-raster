@@ -43,7 +43,7 @@ pub fn printers(wait: Duration, known: &[Ipv4Addr]) -> Vec<Found> {
         .into_iter()
         .map(|printer| {
             let model = match printer.brand {
-                Brand::Zebra => "Zebra".to_owned(),
+                Brand::Zebra => monitor::zebra_model(&printer.address),
                 // Not over USB when it answers on the network.
                 Brand::Brother => monitor::network_status(&printer.address)
                     .map_or_else(|| usb::query_status(&printer.address), Ok)

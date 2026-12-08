@@ -104,6 +104,16 @@ pub fn zebra_status(address: &str) -> Result<HostStatus, PrinterError> {
     Err(not_here(address))
 }
 
+/// The model of the Zebra on USB at `address` (`Zebra GK420t`).
+pub fn zebra_model(address: &str) -> Result<String, PrinterError> {
+    #[cfg(windows)]
+    {
+        Ok(open_brand(address, Brand::Zebra)?.zebra_model()?)
+    }
+    #[cfg(not(windows))]
+    Err(not_here(address))
+}
+
 /// Sends a job to the USB printer at `address` (a raster job to a Brother, ZPL to a Zebra)
 /// and waits until it has printed it; an error it reports is the result.
 pub fn send_job(address: &str, job: &[u8]) -> Result<(), PrinterError> {
