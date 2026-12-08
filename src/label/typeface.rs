@@ -59,6 +59,15 @@ impl Typeface {
             .unwrap_or_default()
     }
 
+    /// Its upright font, regular or `bold`, to draw with [`super::Bitmap::draw_text`]. Roboto and
+    /// Source Serif are set a little heavier than text weights (500 and 700): thermal print
+    /// thins strokes, so they stay clear when small.
+    #[must_use]
+    pub fn font(self, bold: bool) -> &'static FontRef<'static> {
+        let faces = self.faces();
+        if bold { &faces.bold } else { &faces.regular }
+    }
+
     pub(crate) fn faces(self) -> &'static Faces {
         match self {
             Self::Barlow => &BARLOW,
@@ -157,5 +166,6 @@ mod tests {
         let width = |font: &FontRef<'_>| crate::label::Bitmap::text_width(font, 100.0, "Wobble");
         let roboto = Typeface::Roboto.faces();
         assert!(width(&roboto.bold) > width(&roboto.regular));
+        assert!(width(Typeface::Roboto.font(true)) > width(Typeface::Roboto.font(false)));
     }
 }
