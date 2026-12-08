@@ -4,7 +4,7 @@
 //! printer as a host name or IP address (network) or `usb:<serial>` (USB, Windows).
 
 use ql_raster::label::{Length, Run, TextLabel};
-use ql_raster::{Printer, job, raster};
+use ql_raster::{JobOptions, Printer};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -14,14 +14,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The status says which tape is loaded; the label is drawn for it.
     let status = printer.status()?;
     let media = status.loaded_media().ok_or("no known tape loaded")?;
-    println!("{} with {media}", status.model);
+    println!("{} with {media}", status.model());
 
     let length = match media.print_length_dots {
         0 => Length::Free,
         dots => Length::Fixed(u32::from(dots)),
     };
     let bitmap = TextLabel::new(&text).render(u32::from(media.print_pins), length, Run::AlongTape);
-    let job = job::job_bytes(&raster::raster_lines(&bitmap, media)?, media);
+    let job = status.job_bytes(&[bitmap], media, &JobOptions::default())?;
 
     printer.send_job(&job)?;
     Ok(())

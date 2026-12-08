@@ -1,6 +1,7 @@
-//! Brother QL label printers (QL-710W, 720NW, 800, 810W, 820NWB): labels drawn as bitmaps,
-//! turned into raster jobs and printed over the network (TCP 9100) or USB (Windows, without
-//! Brother's driver), with the printer's status.
+//! Label printers: Brother QL (QL-710W, 720NW, 800, 810W, 820NWB) and Zebra (ZPL: GK420t).
+//! Labels drawn as bitmaps, turned into the printer's job (raster lines or ZPL) and printed over
+//! the network (TCP 9100) or USB (Windows, without the maker's driver), with the printer's
+//! status; for apps, printers watched and searched for.
 //!
 //! - [`label`]: labels as 1-bit bitmaps: [`label::Bitmap`], [`label::TextLabel`], typefaces.
 //! - [`media`]: every tape and label size, with its print area on the head.
@@ -11,7 +12,11 @@
 //! - [`net`]: sending a job over TCP 9100; status, model, name and serial over SNMP; searching
 //!   the network for printers.
 //! - [`usb`]: the same on USB, addressed as `usb:<serial>`.
-//! - [`Printer`]: a printer by its address, network or USB alike: status, send a job, abort.
+//! - [`Printer`]: a printer by its address, network or USB alike: status ([`PrinterStatus`],
+//!   either brand), the job for labels on a medium, send it, abort.
+//! - [`monitor`]: for a GUI: per printer a thread that keeps its status and prints jobs, with
+//!   the outcome back.
+//! - [`search`]: the printers on USB and the network, in one list.
 //! - [`zebra`]: the same label bitmaps as a ZPL job for Zebra printers (GK420t); their host
 //!   status. On USB too ([`usb`]).
 //!
@@ -22,15 +27,19 @@ pub mod job;
 pub mod label;
 pub mod media;
 #[cfg(feature = "net")]
+pub mod monitor;
+#[cfg(feature = "net")]
 pub mod net;
 pub mod printer;
 pub mod raster;
+#[cfg(feature = "net")]
+pub mod search;
 pub mod status;
 pub mod usb;
 pub mod zebra;
 
 pub use media::{Media, MediaShape};
-pub use printer::Printer;
+pub use printer::{JobOptions, Printer, PrinterStatus};
 pub use status::{MediaKind, Model, Status};
 
 /// Who made a printer: which jobs it takes.
