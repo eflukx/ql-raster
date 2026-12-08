@@ -107,13 +107,25 @@ impl HostStatus {
     }
 }
 
-/// The model from a `~HI` answer (`\x02GK420t,V61.17.17Z,8,8176KB\x03`): its first field,
-/// as `Zebra GK420t`. `None` when it isn't one.
+/// The model from a `~HI` answer (`\x02GK420t-200dpi,V61.17.17Z,8,8176KB\x03`): its first
+/// field without the head's nominal resolution (`-200dpi`: 8 dots per mm, 203 dpi), as
+/// `Zebra GK420t`. `None` when it isn't one.
 #[must_use]
 pub fn model_from_identification(answer: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(answer);
     let inner = text.split('\u{2}').nth(1)?.split('\u{3}').next()?;
-    let model = inner.split(',').next()?.trim();
+    let field = inner.split(',').next()?.trim();
+    let model = match field.rsplit_once('-') {
+        Some((model, resolution))
+            if resolution.to_ascii_lowercase().ends_with("dpi")
+                && resolution[..resolution.len() - 3]
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            model
+        }
+        _ => field,
+    };
     if model.is_empty() {
         return None;
     }
@@ -167,6 +179,14 @@ mod tests {
         assert_eq!(
             model_from_identification(b"\x02GK420t,V61.17.17Z,8,8176KB\x03\r\n").as_deref(),
             Some("Zebra GK420t")
+        );
+        assert_eq!(
+            model_from_identification(b"\x02GK420t-200dpi,V61.17.17Z,8,8176KB\x03").as_deref(),
+            Some("Zebra GK420t")
+        );
+        assert_eq!(
+            model_from_identification(b"\x02ZD420-300dpi,V84\x03").as_deref(),
+            Some("Zebra ZD420")
         );
         assert_eq!(model_from_identification(b"\x02,V61\x03"), None);
         assert_eq!(model_from_identification(b"GK420t"), None);
