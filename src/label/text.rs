@@ -122,6 +122,8 @@ pub struct TextLabel {
     typeface: Typeface,
     /// Dots per 300-dpi dot: 2 while drawing for [`Self::render_fine`].
     scale: u32,
+    /// The margin around the text in dots; `None`: [`MARGIN`] of the tape's width.
+    margin: Option<u32>,
 }
 
 impl TextLabel {
@@ -142,6 +144,7 @@ impl TextLabel {
             fill_lines: false,
             typeface: Typeface::default(),
             scale: 1,
+            margin: None,
         }
     }
 
@@ -154,6 +157,22 @@ impl TextLabel {
 
     fn faces(&self) -> &'static Faces {
         self.typeface.faces()
+    }
+
+    /// The margin around the text, in dots (at the printer's resolution): smaller, and the
+    /// text gets larger. At the ends of continuous tape the printer's feed is the margin.
+    /// `None` (the default): 6 % of the tape's width.
+    #[must_use]
+    pub fn margin(mut self, dots: Option<u32>) -> Self {
+        self.margin = dots;
+        self
+    }
+
+    /// The margin this label gets on `across` dots wide tape, in dots.
+    #[must_use]
+    pub fn margin_dots(&self, across: u32) -> f32 {
+        self.margin
+            .map_or_else(|| (across as f32 * MARGIN).max(6.0), |dots| dots as f32)
     }
 
     /// Every line as large as fills the width, each its own size; all shrink together when
@@ -210,7 +229,11 @@ impl TextLabel {
     /// across, its width.
     #[must_use]
     pub fn landscape(&self, across: u32, length: Length, run: Run) -> Bitmap {
-        let margin = (across as f32 * MARGIN).max(6.0);
+        // `across` and the margin set are in the same dots: both scaled for render_fine.
+        let margin = match self.margin {
+            Some(dots) => (dots * self.scale) as f32,
+            None => self.margin_dots(across),
+        };
         // A die-cut label has edges of its own; tape has the feed.
         let ends = if matches!(length, Length::Fixed(_)) {
             margin
@@ -654,6 +677,24 @@ mod tests {
             assert!(!edge_ink, "text ran off the label ({run:?})");
             assert!(label.black_dots() > 200, "{run:?}");
         }
+    }
+
+    #[test]
+    fn a_smaller_margin_makes_larger_text() {
+        let ink = |label: &TextLabel| {
+            let bitmap = label.render(304, Length::Fixed(152), Run::AcrossTape);
+            let rows = (0..bitmap.height())
+                .filter(|&y| (0..bitmap.width()).any(|x| bitmap.get(x, y)))
+                .count();
+            (bitmap.height(), rows)
+        };
+        let text = TextLabel::new("Zebra");
+        let (height, auto) = ink(&text);
+        let (_, none) = ink(&text.clone().margin(Some(0)));
+        let (_, wide) = ink(&text.clone().margin(Some(40)));
+        assert_eq!(height, 152);
+        assert!(none > auto && auto > wide, "{none} {auto} {wide}");
+        assert!((text.margin_dots(304) - 304.0 * MARGIN).abs() < 0.01);
     }
 
     #[test]
