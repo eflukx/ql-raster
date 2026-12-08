@@ -11,14 +11,15 @@ reference.
 
 | Module | What it does |
 |---|---|
-| `label` | Labels as 1-bit bitmaps at 300 dpi: `Bitmap`, `TextLabel` (lines set as large as they fit, `*bold*` and `_italic_`), typefaces Barlow, Roboto and Source Serif 4 (compiled in, OFL). |
-| `media` | Every tape and label size of the 720-pin QL printers, with its print area on the head. |
+| `label` | Labels as 1-bit bitmaps at the printer's resolution (`Dpi`: 300 on a QL, 203 on most Zebras): `Bitmap`, `TextLabel` (lines set as large as they fit, `*bold*` and `_italic_`), typefaces Barlow, Roboto and Source Serif 4 (compiled in, OFL). |
+| `media` | Every tape and label size of the 720-pin QL printers, with its print area on the head; the standard labels of a 4-inch Zebra (`z38x19`, …: a Zebra doesn't report which it has). |
 | `raster` | A bitmap as raster lines for the head; PackBits (TIFF) compression. |
 | `job` | The command stream of a job: pages, cutting (each, at the end, off), high resolution, compression. |
 | `status` | The 32-byte status block: model, errors, loaded media. |
 | `net` | Jobs over TCP 9100; status, model, name and serial over SNMP; searching the network for printers. Feature `net` (default). |
 | `Printer` | A printer by its address, network or USB alike: status, send a job, abort. |
-| `usb` | The same on USB, addressed as `usb:<serial>`. Windows, through its own "USB Printing Support" driver: no Brother driver, no Zadig. |
+| `usb` | The same on USB, addressed as `usb:<serial>`; Brothers and Zebras. Windows, through its own "USB Printing Support" driver: no Brother driver, no Zadig. |
+| `zebra` | The same label bitmaps as a ZPL job for Zebra printers (GK420t): one compressed `^GFA` graphic per label; the host status (`~HS`). Over TCP 9100 or USB (`usb:<serial>`: `Printer` sends ZPL to a Zebra and waits until it has printed). |
 
 ## Example
 
@@ -35,6 +36,9 @@ printer.send_job(&job::job_bytes(&raster::raster_lines(&bitmap, media)?, media))
 
 `cargo run --example print_text -- <printer> "first line" "second line"` prints on whatever tape
 is loaded; `<printer>` is a host name, an IP address or `usb:<serial>`.
+
+`cargo run --example zebra_text -- usb 38x19 "first line"` prints a label of 38 × 19 mm on the
+first Zebra on USB (203 dpi); instead of `usb`: `usb:<serial>`, a host, or a `.zpl` file.
 
 ## Good to know
 

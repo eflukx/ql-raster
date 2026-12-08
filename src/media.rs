@@ -1,5 +1,7 @@
 //! The media of the 720-pin QL printers (QL-500 … QL-820NWB): every continuous tape and die-cut
-//! label size, with where it sits on the print head.
+//! label size, with where it sits on the print head. And the standard labels of a 4-inch Zebra
+//! ([`ZEBRA_MEDIA`]): a Zebra doesn't report what it has loaded, so the user picks one;
+//! [`Media::zebra_measured`] narrows them with the length it measured.
 //!
 //! All numbers come from Brother's "Raster Command Reference" for the QL-600/700/710W/720NW
 //! (v1.02, `doc/cv_ql600710720_eng_raster_102.pdf`):
@@ -27,7 +29,9 @@
 
 use std::fmt;
 
+use crate::Brand;
 use crate::commands::PrintInfo;
+use crate::label::Dpi;
 use crate::status::MediaKind;
 
 /// Pins on the print head of these printers.
@@ -81,9 +85,12 @@ pub enum MediaShape {
 /// One tape or label size.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Media {
-    /// Short name: `62` (continuous, mm), `29x90` (die-cut), `d24` (round).
+    /// Short name: `62` (continuous, mm), `29x90` (die-cut), `d24` (round); a Zebra's label
+    /// `z38x19`.
     pub id: &'static str,
-    /// Brother's media id (the "ID" column of 2.3.2).
+    /// Whose printers take it.
+    pub brand: Brand,
+    /// Brother's media id (the "ID" column of 2.3.2); 0 for a Zebra's.
     pub brother_id: u16,
     /// The form.
     pub shape: MediaShape,
@@ -93,7 +100,7 @@ pub struct Media {
     pub length_mm: u8,
     /// Pins left of the print area.
     pub left_pins: u16,
-    /// Pins of the print area: the label's width in dots.
+    /// Pins of the print area: the label's width in dots (at the brand's [`Media::dpi`]).
     pub print_pins: u16,
     /// Pins right of the print area.
     pub right_pins: u16,
@@ -104,6 +111,7 @@ pub struct Media {
 const fn continuous(id: &'static str, brother_id: u16, width_mm: u8, pins: [u16; 3]) -> Media {
     Media {
         id,
+        brand: Brand::Brother,
         brother_id,
         shape: MediaShape::Continuous,
         width_mm,
@@ -125,6 +133,7 @@ const fn die_cut(
 ) -> Media {
     Media {
         id,
+        brand: Brand::Brother,
         brother_id,
         shape,
         width_mm: size_mm[0],
@@ -161,6 +170,44 @@ pub const MEDIA: [Media; 20] = [
     die_cut("d24", 363, Round, [24, 24], [442, 236, 42], 236),
     die_cut("d58", 273, Round, [58, 58], [51, 618, 51], 618),
 ];
+
+/// Zebra dots per mm (203 dpi).
+const ZEBRA_DOTS_PER_MM: u16 = 8;
+
+/// A Zebra's die-cut label of `width_mm` × `length_mm`, the width across the head.
+const fn zebra(id: &'static str, width_mm: u8, length_mm: u8) -> Media {
+    Media {
+        id,
+        brand: Brand::Zebra,
+        brother_id: 0,
+        shape: MediaShape::DieCut,
+        width_mm,
+        length_mm,
+        left_pins: 0,
+        print_pins: width_mm as u16 * ZEBRA_DOTS_PER_MM,
+        right_pins: 0,
+        print_length_dots: length_mm as u16 * ZEBRA_DOTS_PER_MM,
+    }
+}
+
+/// Standard die-cut labels of a 4-inch Zebra at 203 dpi (GK420t: 104 mm wide), sizes in mm
+/// as on the box (inch sizes: 38 × 19 mm is 1.5 × 0.75 in).
+pub const ZEBRA_MEDIA: [Media; 10] = [
+    zebra("z38x19", 38, 19),
+    zebra("z38x25", 38, 25),
+    zebra("z51x25", 51, 25),
+    zebra("z57x19", 57, 19),
+    zebra("z57x32", 57, 32),
+    zebra("z76x25", 76, 25),
+    zebra("z76x51", 76, 51),
+    zebra("z102x51", 102, 51),
+    zebra("z102x76", 102, 76),
+    zebra("z102x152", 102, 152),
+];
+
+/// How far a Zebra's measured label length may be from a size's, in mm: it measures gap to
+/// gap (the GK420t says 162 dots, 20.25 mm, for 19 mm labels).
+const MEASURED_TOLERANCE_MM: f32 = 2.0;
 
 /// Why a label doesn't fit a medium.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -211,16 +258,56 @@ impl fmt::Display for MediaError {
 impl std::error::Error for MediaError {}
 
 impl Media {
-    /// Every medium.
+    /// Every Brother medium.
     #[must_use]
     pub fn all() -> &'static [Media] {
         &MEDIA
     }
 
-    /// The medium with this id (`62`, `29x90`, `d24`).
+    /// The media of `brand`'s printers.
+    #[must_use]
+    pub fn of(brand: Brand) -> &'static [Media] {
+        match brand {
+            Brand::Brother => &MEDIA,
+            Brand::Zebra => &ZEBRA_MEDIA,
+        }
+    }
+
+    /// The medium with this id (`62`, `29x90`, `d24`, `z38x19`).
     #[must_use]
     pub fn by_id(id: &str) -> Option<&'static Media> {
-        MEDIA.iter().find(|media| media.id.eq_ignore_ascii_case(id))
+        MEDIA
+            .iter()
+            .chain(&ZEBRA_MEDIA)
+            .find(|media| media.id.eq_ignore_ascii_case(id))
+    }
+
+    /// The Zebra labels as long as a Zebra measured (`length` dots, from
+    /// [`crate::zebra::HostStatus::label_length`]); it can't measure the width.
+    #[must_use]
+    pub fn zebra_measured(length: u32) -> Vec<&'static Media> {
+        #[allow(clippy::cast_precision_loss)]
+        let measured = length as f32 / f32::from(ZEBRA_DOTS_PER_MM);
+        ZEBRA_MEDIA
+            .iter()
+            .filter(|media| (f32::from(media.length_mm) - measured).abs() <= MEASURED_TOLERANCE_MM)
+            .collect()
+    }
+
+    /// Its printers' resolution: the dots of [`Self::print_pins`] and
+    /// [`Self::print_length_dots`].
+    #[must_use]
+    pub fn dpi(&self) -> Dpi {
+        match self.brand {
+            Brand::Brother => Dpi::BROTHER_QL,
+            Brand::Zebra => Dpi::ZEBRA_203,
+        }
+    }
+
+    /// Whether the printer cuts it (a Brother; a Zebra's is torn off).
+    #[must_use]
+    pub fn has_cutter(&self) -> bool {
+        self.brand == Brand::Brother
     }
 
     /// The medium a printer reports: continuous or die-cut, width and length in mm (status
@@ -258,10 +345,10 @@ impl Media {
     }
 
     /// The feed to set with `ESC i d`: 35 dots on continuous tape, 0 on die-cut labels (their
-    /// length offset is fixed, 2.3.3).
+    /// length offset is fixed, 2.3.3) and on a Zebra's.
     #[must_use]
     pub fn feed_dots(&self) -> u16 {
-        if self.is_continuous() {
+        if self.is_continuous() && self.brand == Brand::Brother {
             CONTINUOUS_FEED_DOTS
         } else {
             0
@@ -329,6 +416,9 @@ impl fmt::Display for Media {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.shape {
             MediaShape::Continuous => write!(f, "{} mm continuous", self.width_mm),
+            MediaShape::DieCut if self.brand == Brand::Zebra => {
+                write!(f, "{} × {} mm", self.width_mm, self.length_mm)
+            }
             MediaShape::DieCut => write!(f, "{} × {} mm die-cut", self.width_mm, self.length_mm),
             MediaShape::Round => write!(f, "{} mm round", self.width_mm),
         }
@@ -380,6 +470,27 @@ mod tests {
                 media.id
             );
         }
+    }
+
+    #[test]
+    fn zebra_labels() {
+        let small = Media::by_id("z38x19").unwrap();
+        assert_eq!(small.brand, Brand::Zebra);
+        assert_eq!((small.print_pins, small.print_length_dots), (304, 152));
+        assert_eq!(small.dpi().mm_to_dots(38.0), 304);
+        assert!(!small.has_cutter() && small.feed_dots() == 0);
+        assert_eq!(Media::by_id("z57x19").unwrap().to_string(), "57 × 19 mm");
+        // The GK420t's measurement of 19 mm labels.
+        let ids: Vec<_> = Media::zebra_measured(162).iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["z38x19", "z57x19"]);
+        assert!(Media::zebra_measured(1000).is_empty());
+        // Not something a Brother reports.
+        assert_eq!(Media::reported(false, 38, 19), None);
+        let ids: Vec<_> = MEDIA.iter().chain(&ZEBRA_MEDIA).map(|m| m.id).collect();
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len());
     }
 
     #[test]

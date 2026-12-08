@@ -1,10 +1,13 @@
-//! The USB device layer (Windows): Brother printers through Windows' own USB printer driver
-//! (no Brother driver needed). [`super`] builds `usb:` addresses on top.
+//! The USB device layer (Windows): Brother and Zebra printers through Windows' own USB printer
+//! driver (no Brother driver needed; next to Zebra's ZDesigner driver). [`super`] builds
+//! `usb:` addresses on top.
 //!
-//! How to use: [`find`] lists the Brother printers plugged in; [`Connection::open`]
-//! opens one by its path. Then `write` a job (the same bytes as over TCP port 9100) or
+//! How to use: [`find`] lists the Brother and Zebra printers plugged in; [`Connection::open`]
+//! opens one by its path. Then `write` a job (the same bytes as over TCP port 9100). A Brother:
 //! [`Connection::status`] for the 32-byte status (the same as over SNMP);
-//! [`Connection::print`] sends a job and waits for the printer to say how it went.
+//! [`Connection::print`] sends a job and waits for the printer to say how it went. A Zebra:
+//! [`Connection::host_status`] (`~HS`); [`Connection::print_zpl`] sends a job and asks the
+//! status until it has printed it.
 //!
 //! Working principle: Windows binds "USB Printing Support" (usbprint.sys) to a printer's USB
 //! printer-class interface by itself, also without the Brother driver (that one uses it too).
@@ -36,11 +39,17 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::core::GUID;
 
+use crate::Brand;
+use crate::zebra::{self, HostStatus};
+
 /// GUID_DEVINTERFACE_USBPRINT: usbprint.sys's printer interfaces.
 const USBPRINT: GUID = GUID::from_u128(0x28d7_8fad_5a12_11d1_ae5b_0000_f803_a8c2);
 
 /// Brother's USB vendor id.
 pub const BROTHER_VENDOR_ID: u16 = 0x04f9;
+
+/// Zebra's USB vendor id (`0081`h: GK420t).
+pub const ZEBRA_VENDOR_ID: u16 = 0x0a5f;
 
 /// Status type (byte 18): printing completed.
 pub const STATUS_COMPLETED: u8 = 0x01;
@@ -56,26 +65,37 @@ const OPEN_WAIT: Duration = Duration::from_secs(5);
 /// How long [`Connection::status`] waits for the answer.
 const STATUS_WAIT: Duration = Duration::from_secs(2);
 
-/// A Brother printer on USB.
+/// How often [`Connection::print_zpl`] asks a Zebra how far it is.
+const ZEBRA_POLL: Duration = Duration::from_millis(250);
+
+/// A Brother or Zebra printer on USB.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbPrinter {
     /// The device interface path, to open it.
     pub path: String,
-    /// USB product id (`2043`h: QL-710W).
+    /// Who made it.
+    pub brand: Brand,
+    /// USB product id (`2043`h: QL-710W; `0081`h: GK420t).
     pub product_id: u16,
     /// Its serial number (`000H6Z560817`), from the path; empty when it has none.
     pub serial: String,
 }
 
-/// The Brother printers on USB with Windows' USB printer driver.
+/// The Brother and Zebra printers on USB with Windows' USB printer driver.
 #[must_use]
 pub fn find() -> Vec<UsbPrinter> {
     device_paths()
         .into_iter()
         .filter_map(|path| {
             let (vendor, product_id, serial) = parse_path(&path)?;
-            (vendor == BROTHER_VENDOR_ID).then_some(UsbPrinter {
+            let brand = match vendor {
+                BROTHER_VENDOR_ID => Brand::Brother,
+                ZEBRA_VENDOR_ID => Brand::Zebra,
+                _ => return None,
+            };
+            Some(UsbPrinter {
                 path,
+                brand,
                 product_id,
                 serial,
             })
@@ -169,7 +189,7 @@ fn device_paths() -> Vec<String> {
     paths
 }
 
-/// An open Brother printer on USB.
+/// An open printer on USB.
 #[derive(Debug)]
 pub struct Connection {
     handle: HANDLE,
@@ -212,7 +232,7 @@ impl Connection {
         }
     }
 
-    /// The printer's 32-byte status: invalidate, initialise, `ESC i S`, and the answer.
+    /// A Brother's 32-byte status: invalidate, initialise, `ESC i S`, and the answer.
     pub fn status(&mut self) -> io::Result<[u8; 32]> {
         self.drain()?;
         let mut request = vec![0_u8; 200];
@@ -221,7 +241,7 @@ impl Connection {
         self.next_status(Instant::now() + STATUS_WAIT)
     }
 
-    /// Sends a print job and reads the printer's messages until it reports "printing
+    /// Sends a raster job to a Brother and reads the printer's messages until it reports "printing
     /// completed" or an error (status type, byte 18: 01h, 02h); that last status. On USB the
     /// printer tells how a job went, and expects them to be read.
     pub fn print(&mut self, job: &[u8], wait: Duration) -> io::Result<[u8; 32]> {
@@ -243,13 +263,75 @@ impl Connection {
         outcome
     }
 
-    /// Stops a job the printer still waits on: invalidate (as many zeros as a raster line
+    /// Stops a job a Brother still waits on: invalidate (as many zeros as a raster line
     /// and more) and initialise, as the reference says for a transmission stopped midway.
     pub fn abort(&mut self) {
         trace(format_args!("abort"));
         let mut stop = vec![0_u8; 400];
         stop.extend_from_slice(&[0x1b, 0x40]);
         let _ = self.write(&stop);
+    }
+
+    /// A Zebra's host status: `~HS` and its three strings. Reads until the third string has
+    /// ended, no further: on a Zebra a read with nothing to say waits some 0.4 s. A Zebra only
+    /// speaks when asked, so nothing old is waiting to be read away.
+    pub fn host_status(&mut self) -> io::Result<HostStatus> {
+        self.write(zebra::HOST_STATUS)?;
+        let deadline = Instant::now() + STATUS_WAIT;
+        let mut answer = Vec::new();
+        let mut buf = [0_u8; 64];
+        while !zebra::status::is_complete(&answer) {
+            let read = self.read(&mut buf)?;
+            if read == 0 && Instant::now() > deadline {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "no status"));
+            }
+            answer.extend_from_slice(&buf[..read]);
+        }
+        HostStatus::parse(&answer).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the printer sent an invalid status",
+            )
+        })
+    }
+
+    /// Sends a ZPL job to a Zebra and asks its status until it has printed everything (twice
+    /// idle in a row: right after the job it may not have taken it in yet); that last status.
+    /// When it reports a problem (out of labels, head open, paused) or `wait` is over, cancels
+    /// what it holds (`~JA`): a job that waits would print later, by surprise.
+    pub fn print_zpl(&mut self, job: &[u8], wait: Duration) -> io::Result<HostStatus> {
+        self.write(job)?;
+        let deadline = Instant::now() + wait;
+        let mut idle = 0;
+        loop {
+            std::thread::sleep(ZEBRA_POLL);
+            let status = match self.host_status() {
+                Ok(status) => status,
+                Err(error) => {
+                    let _ = self.write(zebra::CANCEL_ALL);
+                    return Err(error);
+                }
+            };
+            let problems = status.problems();
+            if !problems.is_empty() {
+                let _ = self.write(zebra::CANCEL_ALL);
+                return Err(io::Error::other(format!(
+                    "the printer reports {}",
+                    problems.join(", ")
+                )));
+            }
+            idle = if status.is_idle() { idle + 1 } else { 0 };
+            if idle >= 2 {
+                return Ok(status);
+            }
+            if Instant::now() > deadline {
+                let _ = self.write(zebra::CANCEL_ALL);
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "not printed in time",
+                ));
+            }
+        }
     }
 
     /// Reads away what the printer said before (a job's messages).

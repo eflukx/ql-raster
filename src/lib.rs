@@ -12,6 +12,8 @@
 //!   the network for printers.
 //! - [`usb`]: the same on USB, addressed as `usb:<serial>`.
 //! - [`Printer`]: a printer by its address, network or USB alike: status, send a job, abort.
+//! - [`zebra`]: the same label bitmaps as a ZPL job for Zebra printers (GK420t); their host
+//!   status. On USB too ([`usb`]).
 //!
 //! Checked against Brother's "Raster Command Reference" for these models (in `doc/`).
 
@@ -25,10 +27,20 @@ pub mod printer;
 pub mod raster;
 pub mod status;
 pub mod usb;
+pub mod zebra;
 
 pub use media::{Media, MediaShape};
 pub use printer::Printer;
 pub use status::{MediaKind, Model, Status};
+
+/// Who made a printer: which jobs it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Brand {
+    /// Brother QL: raster jobs ([`job`]).
+    Brother,
+    /// Zebra: ZPL ([`zebra`]).
+    Zebra,
+}
 
 /// Errors talking to a printer.
 #[derive(Debug)]

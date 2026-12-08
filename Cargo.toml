@@ -1,11 +1,11 @@
 [package]
 name = "ql-raster"
-description = "Brother QL label printers: labels as bitmaps, raster jobs, printing over TCP 9100 and USB, status."
-version = "0.2.0"
+description = "Brother QL label printers: labels as bitmaps, raster jobs, printing over TCP 9100 and USB, status. Zebra (ZPL) jobs from the same bitmaps."
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
 repository = "https://github.com/eflukx/ql-raster"
-keywords = ["brother", "label", "printer", "ql-710w", "raster"]
+keywords = ["brother", "label", "printer", "zebra", "zpl"]
 categories = ["hardware-support"]
 license = "MIT OR Apache-2.0"
 authors = ["Rogier Lodewijks <rogier@lodewijks.org>"]
